@@ -54,7 +54,7 @@ export function setCurrentLibraryVideoId(id) {
 
 // Global Listener for "Save Score" in Library
 document.addEventListener("click", async (e) => {
-  const btn = e.target.closest("#playback-save-btn, #scoring-save-btn");
+  const btn = e.target.closest("#playback-save-btn, #scoring-save-btn, #rubric-editor-save");
   if (btn) {
       if (!UI.db || !UI.currentUser) {
           UI.toast("Database not ready.", "error");
@@ -97,12 +97,33 @@ document.addEventListener("click", async (e) => {
               rubricTitle: rubric?.title || null,
               lastScoredAt: serverTimestamp()
        });
+
+       const rubricModal = document.getElementById("rubric-editor-screen");
+if (rubricModal?.open) rubricModal.close();
           
           UI.toast("Scores saved!", "success");
-
+                   
           // ✅ NEW: Close Player & Refresh List (The Fix)
           if (typeof UI.closeVideoPlayer === "function") UI.closeVideoPlayer();
-          if (typeof loadLibrary === "function") await loadLibrary();
+         if (typeof loadLibrary === "function") {
+  const scrollY = window.scrollY;
+
+  setTimeout(() => {
+    loadLibrary().then(() => {
+      const el = document.querySelector(`[data-video-id="${currentLibraryVideoId}"]`);
+
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.add("ring-2", "ring-green-400", "animate-pulse");
+        setTimeout(() => {
+  el.classList.remove("ring-2", "ring-green-400", "animate-pulse");
+}, 1200);
+      } else {
+        window.scrollTo(0, scrollY);
+      }
+    });
+  }, 150);
+}
 
       } catch (err) {
           console.error("Score save failed:", err);
@@ -1030,6 +1051,7 @@ export function handleMetadataClassChange(e) {
 // ================================
 export async function handleAddNewClass() {
   console.warn("HANDLE ADD CLASS CALLED");
+  console.trace("Add class trace");
   const input = UI.$("#new-class-name");
   const title = input?.value.trim();
 
@@ -1067,12 +1089,17 @@ export async function handleAddNewClass() {
     pendingNewClassId = docRef.id;
 
     // ✅ UPDATE CACHE ONLY AFTER FIRESTORE SUCCESS
-    UI.classData[docRef.id] = {
-     id: docRef.id,
-     title,
-     participants: [],
-     archived: false
-  };
+   UI.setClassData({
+  ...(UI.classData || {}),
+  [docRef.id]: {
+    id: docRef.id,
+    title,
+    participants: [],
+    archived: false,
+    academicYear: UI.$("#class-year")?.value || "2025-2026",
+    term: UI.$("#class-term")?.value || "Full Year"
+  }
+});
 
      console.warn("CLASS WRITTEN TO UI.classData", docRef.id);
 

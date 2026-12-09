@@ -593,6 +593,7 @@ export function renderLibraryFiltered() {
  
 
       const card = document.createElement("div");
+      card.dataset.videoId = v.id;
       card.className = "bg-black/30 border border-white/10 rounded-lg p-4 mb-4 flex flex-col gap-2 animate-fade-in group"; 
       
       const title = document.createElement("div");
@@ -671,12 +672,34 @@ meta.innerHTML = `
       playBtn.className = "px-3 py-1 bg-[#0033A0] hover:bg-[#004db3] text-white text-sm font-medium rounded shadow-sm transition-colors flex items-center gap-1";
       playBtn.innerHTML = v.downloadURL ? "▶ Play" : "📂 Open";
       playBtn.onclick = () => UI.openScoringForVideo(v.id);
-      // 2. Score
-      const scoreBtn = document.createElement("button");
-      scoreBtn.className = "text-green-400 hover:text-green-300 text-sm font-medium flex items-center gap-1";
-      scoreBtn.innerHTML = v.hasScore ? `✓ ${v.totalScore} pts` : "✎ Score";
-      scoreBtn.onclick = () => UI.openScoringForVideo(v.id);
+    // 2. Score
+const scoreBtn = document.createElement("button");
 
+scoreBtn.className = v.rubricId
+  ? "group/score text-green-400 hover:text-green-300 text-sm font-medium flex items-center gap-1 cursor-pointer relative"
+  : "group/score text-green-400/50 text-sm font-medium flex items-center gap-1 cursor-not-allowed relative";
+
+scoreBtn.innerHTML = v.hasScore ? `✓ ${v.totalScore} pts` : "✎ Score";
+
+if (v.rubricId) {
+ scoreBtn.onclick = () => {
+  console.log("Score clicked:", v.id, v);
+  console.log("UI.openRubricEditor exists:", typeof UI.openRubricEditor);
+  UI.openRubricEditor(v.id);
+};
+} else {
+  scoreBtn.onclick = null;
+
+  const tooltip = document.createElement("div");
+  tooltip.className =
+    "absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/score:block " +
+    "w-max p-2 px-3 bg-gray-800 border border-white/10 text-white text-xs font-medium " +
+    "rounded-lg shadow-xl z-50 pointer-events-none whitespace-nowrap";
+
+  tooltip.textContent = "No rubric attached";
+
+  scoreBtn.appendChild(tooltip);
+}
      // 3. COPY (New)
       const copyBtn = document.createElement("button");
       // Changed to group/copy

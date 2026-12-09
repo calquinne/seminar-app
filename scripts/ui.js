@@ -598,11 +598,11 @@ export function initUIExtras() {
 /* This function prepares the container but delegates row rendering to record.js
 /* ========================================================================== */
 
-export function renderScoringUI({ rubric }) {
+export function renderScoringUI({ rubric, video, mode = "full" }) {
   // 1. Target the elements
   const titleEl = document.getElementById("live-scoring-rubric-title");
   const rowsContainer = document.getElementById("live-scoring-rows");
-
+  
   // 2. Set the Title
   if (titleEl && rubric) {
       titleEl.textContent = rubric.title || "Scoring Rubric";
@@ -730,6 +730,89 @@ export async function openScoringForVideo(videoId) {
   } catch (e) {
     console.error("Error opening scoring:", e);
     toast("Could not open scoring.", "error");
+  }
+}
+
+export async function openRubricEditor(videoId) {
+  if (!db || !currentUser) {
+    toast("Not signed in.", "error");
+    return;
+  }
+
+  const ref = doc(db, `artifacts/${getAppId()}/users/${currentUser.uid}/videos`, videoId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      toast("Video not found.", "error");
+      return;
+    }
+
+    const video = { id: snap.id, ...snap.data() };
+
+    // ✅ Load rubric
+    let rubric = null;
+
+    if (video.rubricId) {
+      const rSnap = await getDoc(
+        doc(db, `artifacts/${getAppId()}/users/${currentUser.uid}/rubrics`, video.rubricId)
+      );
+
+      if (rSnap.exists()) {
+        rubric = { id: rSnap.id, ...rSnap.data() };
+      }
+    }
+
+    if (!rubric) {
+      toast("No rubric attached.", "warning");
+      return;
+    }
+
+    // ✅ CRITICAL: set active video (so saving works)
+    Record.setCurrentLibraryVideoId(video.id);
+    Rubrics.setActiveRubric(rubric.id, rubric);
+
+    const existingScores = {
+      finalScores: video.finalScores || {},
+      notes: video.rowNotes || {},
+      tags: video.tags || [],
+      duration: video.duration || 0
+    };
+
+    // ✅ Render scoring UI WITHOUT video
+    renderScoringUI({
+      rubric,
+      video,
+      mode: "rubric-only"
+    });
+
+    if (Record.renderLiveScoringFromRubric) {
+  Record.renderLiveScoringFromRubric(existingScores, "rubric-only", {
+    container: document.getElementById("rubric-only-scoring-rows")
+  });
+} else {
+  console.error("❌ Record.renderLiveScoringFromRubric not found!");
+}
+   
+    const playerVideo = document.getElementById("player-video");
+if (playerVideo) {
+  playerVideo.pause?.();
+  playerVideo.removeAttribute("src");
+  playerVideo.load?.();
+  playerVideo.classList.add("hidden");
+}
+
+const rubricTitleEl = document.getElementById("rubric-only-rubric-title");
+if (rubricTitleEl) {
+  rubricTitleEl.textContent = rubric.title || "Scoring Rubric";
+}
+
+const modal = document.getElementById("rubric-editor-screen");
+if (modal) modal.showModal();
+
+  } catch (e) {
+    console.error(e);
+    toast("Failed to open rubric.", "error");
   }
 }
 

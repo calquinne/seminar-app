@@ -940,17 +940,42 @@ function loadRubricDefinitions(ids) {
 }
 
 window.openScorecard = openScorecard; // 🌍 NEW: Make global so the Leaderboard can click it!
-export function openScorecard(videoId) {
-   // Link download button
-   const btn = document.getElementById("scorecard-pdf-btn");
-   if(btn) btn.onclick = () => window.generateScorecardPDF(videoId); 
+export async function openScorecard(videoOrId) {
+  // Link download button
+  const btn = document.getElementById("scorecard-pdf-btn");
 
-  const video = ALL_VIDEOS.find(v => v.id === videoId);
-  if (!video) return;
+  let video;
+
+  if (typeof videoOrId === "object" && videoOrId !== null) {
+    video = videoOrId; // from Library
+  } else {
+    video = ALL_VIDEOS.find(v => v.id === videoOrId); // from Analytics
+  }
+
+  if (!video) {
+    console.warn("Scorecard video not found");
+    return;
+  }
+
+  if (btn) btn.onclick = () => window.generateScorecardPDF(video.id);
+
   const modal = document.getElementById("analytics-scorecard-modal");
   const container = document.getElementById("analytics-scorecard-body");
-  const rubricDef = CACHED_RUBRICS[video.rubricId];
-  if (!rubricDef) { UI.toast("Rubric definition not found.", "error"); return; }
+  let rubricDef = CACHED_RUBRICS[video.rubricId];
+
+if (!rubricDef) {
+  try {
+    await loadRubricDefinitions([video.rubricId]);
+    rubricDef = CACHED_RUBRICS[video.rubricId];
+  } catch (e) {
+    console.warn("Failed to load rubric:", e);
+  }
+}
+
+if (!rubricDef) {
+  UI.toast("Rubric definition not found.", "error");
+  return;
+}
   
   const elName = document.getElementById("scorecard-student-name");
   const elSub = document.getElementById("scorecard-subtitle");
@@ -961,7 +986,17 @@ export function openScorecard(videoId) {
   
   if (elSub) {
       elSub.innerHTML = ""; // Clear existing
-      let subText = `${video.classEventTitle} • ${video.recordedAt.toLocaleDateString()}`;
+      let recordedDate = "";
+
+if (video.recordedAt?.toDate) {
+  recordedDate = video.recordedAt.toDate().toLocaleDateString();
+} else if (video.recordedAt instanceof Date) {
+  recordedDate = video.recordedAt.toLocaleDateString();
+} else if (video.recordedAt) {
+  recordedDate = new Date(video.recordedAt).toLocaleDateString();
+}
+
+let subText = `${video.classEventTitle} • ${recordedDate}`;
       const groupName = getGroupContext(video);
       if (groupName) subText += ` • 👥 ${groupName}`; 
       
