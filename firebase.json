@@ -8,13 +8,22 @@
   "storage": {
     "rules": "storage.rules"
   },
-  "hosting": {
+ "hosting": {
+    "site": "seminar-cloud-1c100",
     "public": ".",
     "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
+  "firebase.json",
+  "**/.*",
+  "**/node_modules/**",
+  "**/*.log",
+  "firebase config json.txt",
+  "firestore.rules",
+  "firestore.indexes.json",
+  "storage.rules",
+  "cors.json",
+  "README.md",
+  "LICENSE"
+],
     "rewrites": [
       {
         "source": "**",

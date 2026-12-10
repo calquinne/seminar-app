@@ -1440,11 +1440,21 @@ UI.setStorageChoice(storage);
    UI.$("#metadata-screen").close();
 UI.toast("Saved!", "success");
 
-// ✅ Reset imported duration so next video is clean
+// Reset imported duration so next video is clean
 importedVideoDuration = 0;
 
+// Reset recording timer after successful save
+if (UI.timerInterval) {
+    clearInterval(UI.timerInterval);
+    UI.setTimerInterval(null);
+}
 
-    if (storage !== "local") {
+UI.setSecondsElapsed(0);
+
+const timerDisplay = UI.$("#rec-timer");
+if (timerDisplay) timerDisplay.textContent = "00:00";
+
+if (storage !== "local") {
       stopPreview();
       document
         .querySelector('[data-tab="tab-manage"]')
