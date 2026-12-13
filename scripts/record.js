@@ -433,7 +433,7 @@ if (context === "playback") {
                   tooltipText = opt.label;
               }
 
-              const active = (val === Number(savedScore));
+              const active = savedScore != null && val === Number(savedScore);
               const cls = active ? "bg-[#0033A0] text-white border-primary-400 scale-110 shadow-md" : "bg-white/10 text-gray-300 hover:bg-white/20";
               
               // Render Wrapper
@@ -1384,7 +1384,7 @@ if (selectedRubricId) {
 
   recordedAt: new Date().toISOString(),
 
-  hasScore: true,
+  hasScore: Object.keys(finalScores).length > 0,
   rubricId: rubric?.id || null,
   rubricTitle: rubric?.title || null,
 

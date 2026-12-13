@@ -978,75 +978,26 @@ export async function deleteVideo(videoId) {
     }
 }
 
-// ✅ GROUP-SAFE SCORING — Compatible with SCA Schema
+// ✅ INDIVIDUAL SCORECARD UPDATE
 export async function updateVideo(videoId, data) {
-    if (!UI.currentUser) return;
+    if (!UI.db || !UI.currentUser || !videoId) {
+        throw new Error("Database, user, or video ID missing.");
+    }
 
     const path = `artifacts/${UI.getAppId()}/users/${UI.currentUser.uid}/videos`;
     const docRef = doc(UI.db, path, videoId);
 
     try {
-        // 1. Update the selected video first
+        // Update only the selected student's scorecard.
         await updateDoc(docRef, data);
 
-        // 2. Detect scoring update (using YOUR real fields)
-        const isScoreUpdate =
-            data.finalScores ||
-            data.totalScore !== undefined ||
-            data.hasScore === true;
-
-        if (!isScoreUpdate || data.isEditOverride) return;
-
-        // 3. Get fresh doc (source of truth)
-        const snap = await getDoc(docRef);
-        if (!snap.exists()) return;
-
-        const video = snap.data();
-
-        // 4. Validate group linkage (Must have name & NOT be a duplicate)
-        if (!video.groupName || video.isDuplicate) return;
-
-        console.log(`🔄 Syncing group scores → ${video.groupName}`);
-
-        // 5. Query siblings by GROUP NAME + CLASS EVENT TITLE
-        // (This matches your real schema)
-        const q = query(
-            collection(UI.db, path),
-            where("groupName", "==", video.groupName),
-            where("classEventTitle", "==", video.classEventTitle)
-        );
-
-        const groupSnap = await getDocs(q);
-
-        // 6. Fan-out updates
-        const writes = groupSnap.docs
-            .filter(d => {
-                const dData = d.data();
-                // Ensure we don't update self or duplicates
-                return d.id !== videoId && !dData.isDuplicate;
-            })
-            .map(d =>
-                updateDoc(d.ref, {
-                    // Sync the fields your analytics actually read
-                    finalScores: data.finalScores || {},
-                    totalScore: data.totalScore || 0,
-                    hasScore: true,
-                    rubricId: data.rubricId || null,
-                    rubricTitle: data.rubricTitle || null
-                })
-            );
-
-        if (writes.length > 0) {
-            await Promise.all(writes);
-            
-            UI.toast(`Score synced to ${writes.length} group members`, "info");
-        }
-
+        // Refresh the Library with the saved information.
         await loadLibrary();
 
     } catch (e) {
         console.error("Update failed:", e);
         UI.toast("Failed to update record.", "error");
+        throw e;
     }
 }
 
