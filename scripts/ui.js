@@ -229,28 +229,34 @@ export function loadClassIntoEditor(classId) {
   // Show edit/delete controls when a class is selected
   const dangerZone = document.getElementById("class-danger-zone");
   if (dangerZone) dangerZone.classList.remove("hidden");
+  $("#cancel-class-edit-btn")?.classList.remove("hidden");
 }
 
 // ================================
 // CLEAR CLASS EDITOR (NEW / CANCEL)
 // NO DATA IS CREATED OR MUTATED HERE
 // ================================
+
 export function clearClassEditor() {
-  // Reset dropdown selection
-  $("#classes-list").value = "";
+    // Reset dropdown selection
+    $("#classes-list").value = "";
 
-  // Clear form fields
-  $("#class-title").value = "";
-  $("#class-archive-date").value = "";
-  $("#class-delete-date").value = "";
-  $("#class-roster").value = "";
-  // 📅 NEW: Reset Year and Term to defaults for new classes
-  $("#class-year").value = "2025-2026";
-  $("#class-term").value = "Full Year";
+    // Clear form fields
+    $("#class-title").value = "";
+    $("#class-archive-date").value = "";
+    $("#class-delete-date").value = "";
+    $("#class-roster").value = "";
 
-  // Focus for UX
-  $("#class-title").focus();
+    // Preserve the selected Academic Year and Term
+
+    // Hide editing controls
+    $("#class-danger-zone")?.classList.add("hidden");
+    $("#cancel-class-edit-btn")?.classList.add("hidden");
+
+    // Focus for UX
+    $("#class-title").focus();
 }
+
 
 export function refreshMetadataClassList() {
     const metaClassSelect = $("#meta-class");

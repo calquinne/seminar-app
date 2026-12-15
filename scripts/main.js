@@ -159,6 +159,19 @@ if (googleBtn) googleBtn.onclick = Auth.handleGoogleSignIn;
 const newClassBtn = UI.$("#new-class-btn");
 if (newClassBtn) newClassBtn.onclick = UI.clearClassEditor;
 
+
+// Cancel Class Edit
+const cancelClassEditBtn = UI.$("#cancel-class-edit-btn");
+if (cancelClassEditBtn) {
+    cancelClassEditBtn.onclick = () => {
+        if (!confirm("Cancel editing this class? Any unsaved changes will be discarded.")) {
+            return;
+        }
+
+        UI.clearClassEditor();
+    };
+}
+
 // Save / Update Class
 const saveClassBtn = UI.$("#save-class-btn");
 if (saveClassBtn) saveClassBtn.onclick = DB.handleSaveClass;

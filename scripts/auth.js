@@ -218,8 +218,35 @@ async function handleUserFound(user) {
                 return;
             }
 
-            UI.updateUIAfterAuth(user, profileData);
-            UI.showScreen("main-app");
+           UI.updateUIAfterAuth(user, profileData);
+
+// Restore saved instructor and organization
+const instructor = profileData.instructorName || "";
+const organization =
+    profileData.organization ||
+    profileData.organizationName || "";
+
+// Populate Profile & Storage fields
+const profileName = UI.$("#profile-instructor-name");
+const profileOrg = UI.$("#profile-organization");
+
+if (profileName) profileName.value = instructor;
+if (profileOrg) profileOrg.value = organization;
+
+// Make profile available to tagging and PDF reports
+window.USER_PROFILE = {
+    instructorName: instructor,
+    organization: organization
+};
+
+// Populate recording metadata fields
+const metaName = UI.$("#meta-instructor");
+const metaOrg = UI.$("#meta-org");
+
+if (metaName) metaName.value = instructor;
+if (metaOrg) metaOrg.value = organization;
+
+UI.showScreen("main-app");
 
             const manageTabButton = UI.$(".app-tab[data-tab='tab-manage']");
             if (manageTabButton) manageTabButton.click();
