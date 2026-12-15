@@ -94,14 +94,10 @@ function setupEventListeners() {
   }
 
   // 4. Auth Forms
-  const authForm = UI.$("#auth-form");
-  if (authForm) authForm.onsubmit = Auth.handleAuthFormSubmit;
+// Email/password form listeners are managed by auth.js
 
-  const googleBtn = UI.$("#auth-google-btn");
-  if (googleBtn) googleBtn.onclick = Auth.handleGoogleSignIn;
-
-  const signupForm = UI.$("#signup-form");
-  if (signupForm) signupForm.onsubmit = Auth.handleAuthFormSubmit;
+const googleBtn = UI.$("#auth-google-btn");
+if (googleBtn) googleBtn.onclick = Auth.handleGoogleSignIn;
 
   // 5. Main App Tabs
   UI.$$(".app-tab").forEach((btn) => {

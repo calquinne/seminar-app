@@ -28,7 +28,7 @@ let RUBRIC_CACHE = {};  // Stores rubric titles
 export async function initFirebase() {
   try {
    // 🚀 NEW: Hardwired SaaS Configuration!
-        const config = {
+        const productionConfig = {
             apiKey: "AIzaSyDw06kFt7C4Wyiveh0A6vBmO5azb7bRi1U",
             authDomain: "seminar-cloud-1c100.firebaseapp.com",
             projectId: "seminar-cloud-1c100",
@@ -37,6 +37,40 @@ export async function initFirebase() {
             appId: "1:121874296023:web:d29beddbfc20c5708e5492",
             measurementId: "G-2VKGZ7CRRB"
         };
+
+
+// Firebase configuration for isolated testing
+const testConfig = {
+    apiKey: "AIzaSyBs0Q2PNxendMY_X-idCdJ5xcV9qL8lSs0",
+    authDomain: "reelrubric-test.firebaseapp.com",
+    projectId: "reelrubric-test",
+    storageBucket: "reelrubric-test.firebasestorage.app",
+    messagingSenderId: "737589851300",
+    appId: "1:737589851300:web:fcdfe8e9174c5d70c12231"
+};
+
+// Select Firebase environment based on hostname
+const hostname = window.location.hostname;
+
+const isLocal =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1";
+
+const isProduction =
+    hostname === "seminar-cloud-1c100.web.app" ||
+    hostname === "seminar-cloud-1c100.firebaseapp.com";
+
+if (!isLocal && !isProduction) {
+    throw new Error("Unrecognized ReelRubric environment.");
+}
+
+const config = isLocal ? testConfig : productionConfig;
+
+console.log("[Firebase] Environment:",
+    isLocal ? "TEST" : "PRODUCTION");
+
+console.log("[Firebase] Project:", config.projectId);
+
         
     const app = initializeApp(config);
     const db = getFirestore(app);
