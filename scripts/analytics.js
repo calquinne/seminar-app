@@ -45,24 +45,23 @@ export async function loadAnalytics() {
 
     ALL_VIDEOS = [];
     const rubricIds = new Set();
-    const seenKeys = new Set(); 
+    
 
     snap.forEach(d => {
-      const data = d.data();
-      if (data.hasScore && data.totalScore !== undefined) {
-        data.safeScores = data.finalScores || data.scores || {};
-        data.recordedAt = data.recordedAt?.toDate?.() ?? new Date(data.recordedAt || Date.now());
+    const data = d.data();
 
-        // Dedupe Key includes rubricId to prevent data loss
-        const uniqueKey = `${data.participant}|${data.groupName || data.group || ''}|${data.classEventTitle}|${data.rubricId}`;
-        
-        if (!seenKeys.has(uniqueKey)) {
-            seenKeys.add(uniqueKey);
-            ALL_VIDEOS.push({ id: d.id, ...data });
-            if (data.rubricId) rubricIds.add(data.rubricId);
+    if (data.hasScore === true && data.totalScore != null) {
+        data.safeScores = data.finalScores || data.scores || {};
+        data.recordedAt = data.recordedAt?.toDate?.() ??
+            new Date(data.recordedAt || Date.now());
+
+        ALL_VIDEOS.push({ ...data, id: d.id });
+
+        if (data.rubricId) {
+            rubricIds.add(data.rubricId);
         }
-      }
-    });
+    }
+});
 
     await loadRubricDefinitions([...rubricIds]);
     initPage();
@@ -161,7 +160,7 @@ function setupTooltips() {
     // ✅ 1. APPLY TO STATS
     addCustomTooltip("stat-total-videos", "Total count of graded recordings matching your current filters.");
     addCustomTooltip("stat-avg-score", "The average student score compared to the average maximum possible score.");
-    addCustomTooltip("stat-top-performer", "The student with the single highest score in the current view.");
+    addCustomTooltip("stat-top-performer", "The participant with the highest average assessment percentage in the current view.");
 
     // ✅ 2. APPLY TO STANDARD BUTTONS
     addCustomTooltip("analytics-export-btn", "Download current data as .csv");
@@ -335,7 +334,7 @@ function renderHeadlines(stats) {
       avgEl.innerHTML = `<div class="flex items-baseline gap-2"><span class="text-3xl font-bold ${colorClass}">${stats.avg.toFixed(1)}</span><span class="text-sm text-gray-400 font-medium">/ ${stats.avgMax.toFixed(1)}</span></div>`;
   }
 
-  set("stat-top-score", stats.topScore > -1 ? `${stats.topScore} pts` : "-");
+  set("stat-top-score", stats.topScore > -1 ? `${Number(stats.topScore.toFixed(1))}%` : "-");
   
   const topEl = document.getElementById("stat-top-performer");
   if (topEl) {
@@ -476,12 +475,7 @@ function renderRubricCharts(relevantVideos) {
       rawPercent >= 50 ? "text-yellow-400" :
       "text-red-400";
 
-    const maxScore = Math.max(...rubricVideos.map(v => Number(v.totalScore) || 0));
-    const winners = [...new Set(
-      rubricVideos
-        .filter(v => (Number(v.totalScore) || 0) === maxScore)
-        .map(v => v.participant || "Unknown")
-    )];
+    const { topPct, winners } = getTopPerformers(rubricVideos);
 
     const winnerHtml =
       winners.length === 1
@@ -510,7 +504,7 @@ function renderRubricCharts(relevantVideos) {
       </div>
       <div class="hidden md:block w-px h-12 bg-white/10"></div>
       <div class="flex flex-col min-w-[100px]">
-        <div class="text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Total Videos</div>
+        <div class="text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Total Assessments</div>
         <div class="text-4xl font-black text-white">${rubricVideos.length}</div>
       </div>
       <div class="hidden md:block w-px h-12 bg-white/10"></div>
@@ -527,7 +521,7 @@ function renderRubricCharts(relevantVideos) {
           <div class="text-xs font-bold text-primary-400 uppercase tracking-widest mb-1">Top Performer</div>
           <div class="flex items-center gap-4">
             ${winnerHtml}
-            <div class="text-xl font-mono font-bold text-primary-400 whitespace-nowrap">${maxScore} pts</div>
+            <div class="text-xl font-mono font-bold text-primary-400 whitespace-nowrap">${topPct >= 0 ? `${Number(topPct.toFixed(1))}%` : "-"}</div>
           </div>
         </div>
 
@@ -707,9 +701,9 @@ function renderRubricCharts(relevantVideos) {
     }
 
     const tiedLink = summaryEl.querySelector("#rubric-total-tied-link");
-    if (tiedLink && window.showTopPerformerList) {
-      tiedLink.onclick = () => showTopPerformerList(winners, maxScore);
-    }
+if (tiedLink) {
+  tiedLink.onclick = () => showTopPerformerList(winners, topPct);
+}
   }
 
   if (!rubricVideos.length) {
@@ -888,29 +882,105 @@ function populateStudentDropdown() {
     }
 }
 
-function computeStats(videos) {
-  if (!videos.length) return { total: 0, avg: 0, avgMax: 0, topScore: 0, topStudents: [], classBreakdown: {} };
-  let sum = 0, sumMax = 0, maxScore = -1;
-  const classes = {};
-  videos.forEach(v => {
-    const score = Number(v.totalScore) || 0;
-    sum += score;
-    let currentMax = 0;
-    if (v.rubricId && CACHED_RUBRICS[v.rubricId]) {
-         currentMax = CACHED_RUBRICS[v.rubricId].rows.reduce((acc, r) => acc + r.maxPoints, 0);
-    } else {
-         currentMax = score || 1; // Fallback
+function getTopPerformers(videos) {
+    const students = new Map();
+
+    videos.forEach(v => {
+        const name = v.participant;
+        if (!name || v.hasScore === false) return;
+
+        const rubric = CACHED_RUBRICS[v.rubricId];
+        if (!rubric || !Array.isArray(rubric.rows)) return;
+
+        const max = rubric.rows.reduce(
+            (sum, row) => sum + (Number(row.maxPoints) || 0), 0
+        );
+
+        if (max <= 0 || v.totalScore == null) return;
+
+        const score = Number(v.totalScore);
+        if (!Number.isFinite(score)) return;
+
+        const pct = (score / max) * 100;
+
+        if (!students.has(name)) {
+            students.set(name, { totalPct: 0, count: 0 });
+        }
+
+        const student = students.get(name);
+        student.totalPct += pct;
+        student.count++;
+    });
+
+    const ranked = Array.from(students, ([name, data]) => ({
+        name,
+        avgPct: data.totalPct / data.count
+    })).sort((a, b) => b.avgPct - a.avgPct);
+
+    if (!ranked.length) {
+        return { topPct: -1, winners: [] };
     }
-    sumMax += currentMax;
-    if (score > maxScore) maxScore = score;
-    const className = v.classEventTitle || "Uncategorized";
-    if (!classes[className]) classes[className] = { sum: 0, count: 0 };
-    classes[className].sum += score; classes[className].count += 1;
-  });
-  
-  const winners = videos.filter(v => (Number(v.totalScore) || 0) === maxScore).map(v => getPrimaryName(v));
-  
-  return { total: videos.length, avg: sum / videos.length, avgMax: sumMax / videos.length, topScore: maxScore, topStudents: [...new Set(winners)], classBreakdown: classes };
+
+    const topPct = ranked[0].avgPct;
+
+    const winners = ranked
+        .filter(s => Math.abs(s.avgPct - topPct) < 0.000001)
+        .map(s => s.name);
+
+    return { topPct, winners };
+}
+
+function computeStats(videos) {
+    if (!videos.length) {
+        return {
+            total: 0,
+            avg: 0,
+            avgMax: 0,
+            topScore: -1,
+            topStudents: [],
+            classBreakdown: {}
+        };
+    }
+
+    let sum = 0, sumMax = 0;
+    const classes = {};
+
+    videos.forEach(v => {
+        const score = Number(v.totalScore) || 0;
+        sum += score;
+
+        let currentMax = 0;
+
+        if (v.rubricId && CACHED_RUBRICS[v.rubricId]) {
+            currentMax = CACHED_RUBRICS[v.rubricId].rows.reduce(
+                (acc, r) => acc + (Number(r.maxPoints) || 0), 0
+            );
+        } else {
+            currentMax = score || 1;
+        }
+
+        sumMax += currentMax;
+
+        const className = v.classEventTitle || "Uncategorized";
+
+        if (!classes[className]) {
+            classes[className] = { sum: 0, count: 0 };
+        }
+
+        classes[className].sum += score;
+        classes[className].count++;
+    });
+
+    const { topPct, winners } = getTopPerformers(videos);
+
+    return {
+        total: videos.length,
+        avg: sum / videos.length,
+        avgMax: sumMax / videos.length,
+        topScore: topPct,
+        topStudents: winners,
+        classBreakdown: classes
+    };
 }
 
 function renderSegmentedBar(percent) {
@@ -1086,7 +1156,10 @@ function showTopPerformerList(winners, score) {
     const sub = document.getElementById("breakdown-modal-subtitle");
     const list = document.getElementById("breakdown-student-list");
     if (!modal || !list) return;
-    title.textContent = "Top Performers"; sub.textContent = `Tied with High Score: ${score} pts`; list.innerHTML = "";
+    title.textContent = "Top Performers";
+sub.textContent = `Highest Average: ${Number(score.toFixed(1))}%`;
+list.innerHTML = "";
+
     winners.forEach(name => {
         const li = document.createElement("li");
         li.className = "p-3 bg-white/5 rounded border border-white/10 text-white mb-2 flex items-center gap-2";
@@ -1181,11 +1254,35 @@ function renderLeaderboard(videos, contextLabel = "") {
         const p = v.participant;
         if (!p) return; 
         
-        if (!studentStats[p]) studentStats[p] = { 
-            name: p, group: v.groupName || null, 
-            className: v.classEventTitle || "Unknown", 
-            totalPct: 0, totalScore: 0, totalMax: 0, count: 0, vidId: v.id 
-        };
+        if (!studentStats[p]) studentStats[p] = {
+    name: p,
+    group: null,
+    groupNames: new Set(),
+    hasIndividual: false,
+    className: v.classEventTitle || "Unknown",
+    totalPct: 0,
+    totalScore: 0,
+    totalMax: 0,
+    count: 0,
+    vidId: v.id
+};
+
+const stats = studentStats[p];
+const groupName = v.groupName || v.group || null;
+
+if (groupName) {
+    stats.groupNames.add(groupName);
+} else {
+    stats.hasIndividual = true;
+}
+
+if (stats.hasIndividual && stats.groupNames.size > 0) {
+    stats.group = "Mixed";
+} else if (stats.groupNames.size > 1) {
+    stats.group = "Multiple Groups";
+} else {
+    stats.group = [...stats.groupNames][0] || null;
+}
 
         let max = 0;
         if (v.rubricId && CACHED_RUBRICS[v.rubricId]) {
@@ -1258,7 +1355,7 @@ function renderLeaderboard(videos, contextLabel = "") {
                 <td class="p-4"><div class="font-bold text-white group-hover:text-primary-400 transition-colors">${s.name} ${badge}</div></td>
                 <td class="p-4 text-sm text-gray-400">${s.className}</td>
                 <td class="p-4 text-right text-sm text-gray-400">${s.count}</td>
-                <td class="p-4 text-right font-mono text-sm text-gray-300"><span class="font-bold text-white">${Math.round(s.avgScore)}</span> <span class="opacity-50">/ ${Math.round(s.avgMax)}</span></td>
+                <td class="p-4 text-right font-mono text-sm text-gray-300"><span class="font-bold text-white">${Number(s.avgScore.toFixed(2))}</span> <span class="opacity-50">/ ${Number(s.avgMax.toFixed(2))}</span></td>
                 <td class="p-4 text-right font-mono font-bold text-primary-400">${s.avgPct.toFixed(1)}%</td>
             </tr>`;
     });
@@ -1500,7 +1597,9 @@ window.generateScorecardPDF = async function(videoId) {
     
     // 🧮 Calculate the score first so we can print it on the left!
     const maxScore = rubric.rows.reduce((acc, r) => acc + r.maxPoints, 0);
-    const pct = ((video.totalScore / maxScore) * 100).toFixed(1);
+    const pct = maxScore > 0
+    ? ((video.totalScore / maxScore) * 100).toFixed(1)
+    : "0.0";
 
     // --- LEFT COLUMN (Academic Data) ---
     doc.setFont(undefined, 'bold'); doc.text("Participant:", 14, 35);
@@ -1559,9 +1658,16 @@ window.generateScorecardPDF = async function(videoId) {
         }
 
         // Fallback
-        if (descText === "—") {
-             descText = `Score: ${scoreVal} / ${row.maxPoints}`;
-        }
+if (descText === "—") {
+    descText = `Score: ${scoreVal} / ${row.maxPoints}`;
+}
+
+// Include instructor feedback for this criterion
+const rowNote = video.rowNotes?.[row.id];
+
+if (rowNote && String(rowNote).trim()) {
+    descText += `\n\nInstructor Feedback:\n${rowNote}`;
+}
 
         return [
             row.label || row.title || "Criterion",
@@ -1610,13 +1716,29 @@ window.generateScorecardPDF = async function(videoId) {
         }
     });
 
-    if (video.comments) {
-        const finalY = doc.lastAutoTable.finalY + 10;
-        doc.setFontSize(12); doc.setFont(undefined, 'bold');
-        doc.text("Feedback:", 14, finalY);
-        doc.setFontSize(10); doc.setFont(undefined, 'normal');
-        doc.text(doc.splitTextToSize(video.comments, 180), 14, finalY + 7);
-    }
+    // Include General Notes with legacy comments fallback
+const generalNotes = video.notes || video.comments || "";
+
+if (String(generalNotes).trim()) {
+    doc.autoTable({
+        startY: doc.lastAutoTable.finalY + 8,
+        head: [["General Notes"]],
+        body: [[String(generalNotes)]],
+        theme: "grid",
+        headStyles: {
+            fillColor: [44, 62, 80]
+        },
+        styles: {
+            fontSize: 10,
+            cellPadding: 4,
+            overflow: "linebreak"
+        },
+        margin: {
+            left: 14,
+            right: 14
+        }
+    });
+}
 
     const safeName = (video.participant || "Student").replace(/[^a-z0-9]/gi, '_');
     doc.save(`${safeName}_Scorecard.pdf`);

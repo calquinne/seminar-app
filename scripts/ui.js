@@ -469,6 +469,32 @@ export function mockUpdateStorageUsage(bytes){
 export async function registerSW() {
   if (!("serviceWorker" in navigator)) return;
 
+  // Disable service workers during local development
+  const isLocalDevelopment = [
+    "localhost",
+    "127.0.0.1",
+    "[::1]"
+  ].includes(window.location.hostname);
+
+  if (isLocalDevelopment) {
+    const registrations =
+      await navigator.serviceWorker.getRegistrations();
+
+    for (const registration of registrations) {
+      const worker = registration.active ||
+        registration.waiting ||
+        registration.installing;
+
+      if (worker &&
+          new URL(worker.scriptURL).pathname.endsWith("/sca-sw.js")) {
+        await registration.unregister();
+      }
+    }
+
+    console.log("[SW] Disabled for local development.");
+    return;
+  }
+
   try {
     const reg = await navigator.serviceWorker.register("./sca-sw.js", { scope: "./" });
     console.log("✅ Service Worker registered successfully.");
@@ -652,18 +678,14 @@ export async function openScoringForVideo(videoId) {
       if (rSnap.exists()) rubric = { id: rSnap.id, ...rSnap.data() };
     }
 
-    if (!rubric) {
-      rubric = Rubrics.getActiveRubric();
-      if (!rubric) {
-        toast("No rubric selected. Please select one in the Rubrics tab.", "warn");
-        return; 
-      } else {
-        toast("Using currently active rubric (Video had none attached).", "info");
-      }
-    }
+   if (!rubric) {
+    rubric = Rubrics.getActiveRubric();
+}
 
-    // 3. Set Active State
+    // 3. Set Active State only if a rubric exists
+if (rubric) {
     Rubrics.setActiveRubric(rubric.id, rubric);
+}
 
     // ✅ PASS TAGS TO THE RENDERER
     const existingScores = {
@@ -679,10 +701,14 @@ export async function openScoringForVideo(videoId) {
         
         // ✅ Render Buttons to the PLAYBACK ID (This is the key fix)
         if (Record.renderLiveScoringFromRubric) {
-            Record.renderLiveScoringFromRubric(existingScores, "playback");
-        } else {
-            console.error("❌ Record.renderLiveScoringFromRubric not found!");
-        }
+    Record.renderLiveScoringFromRubric(existingScores, "playback");
+}
+
+const scoringSaveBtn = document.getElementById("playback-save-btn");
+
+if (scoringSaveBtn) {
+    scoringSaveBtn.disabled = !rubric;
+}
 
         const playerScreen = document.getElementById("player-screen");
         if (playerScreen) playerScreen.classList.remove("hidden");

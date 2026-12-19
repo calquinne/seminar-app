@@ -303,6 +303,23 @@ if (deleteClassBtn) {
   const groupNameInput = UI.$("#metadata-group-tag");
   const addPartContainer = UI.$("#add-participant-container"); // Reference to "Add New" box
 
+  const groupAddPartBtn = UI.$("#group-add-participant-btn");
+
+if (groupAddPartBtn) {
+    groupAddPartBtn.onclick = () => {
+        if (!UI.$("#meta-class").value ||
+            UI.$("#meta-class").value === "__add__") {
+            UI.toast("Select a class first.", "warning");
+            return;
+        }
+
+        if (addPartContainer) {
+            addPartContainer.classList.remove("hidden");
+            UI.$("#new-participant-name")?.focus();
+        }
+    };
+}
+
   // A. Toggle between Individual and Group Mode
   if (assessmentTypeSelect) {
     assessmentTypeSelect.onchange = (e) => {
@@ -350,7 +367,7 @@ if (deleteClassBtn) {
     // Copy options from the existing dropdown
     Array.from(individualDropdown.options).forEach(option => {
       // Skip empty placeholders
-      if (!option.value || option.value === "" || option.disabled) return;
+      if (!option.value || option.value === "__add__" || option.disabled) return;
 
       const studentName = option.value;
       const studentLabel = option.text;

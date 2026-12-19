@@ -9,8 +9,9 @@ import * as UI from "./ui.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import { 
-  getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, 
-  updateDoc, deleteDoc, query, orderBy, serverTimestamp, enableIndexedDbPersistence, arrayUnion 
+  getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs,
+    updateDoc, deleteDoc, query, where, orderBy, serverTimestamp,
+    enableIndexedDbPersistence, arrayUnion, writeBatch 
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { 
   getStorage, ref, uploadBytesResumable, getDownloadURL, deleteObject 
@@ -218,8 +219,9 @@ export async function handleSaveClass() {
       UI.toast("Class created!", "success");
     }
     
-    UI.clearClassEditor();
-    refreshClassesList();
+   UI.setClassData(await loadClasses());
+UI.clearClassEditor();
+await refreshClassesList();
     
   } catch (e) {
     console.error("Save class failed:", e);
@@ -492,14 +494,21 @@ export async function saveLocalData(meta) {
     const userUid = UI.currentUser.uid;
     const colRef = collection(UI.db, `artifacts/${appId}/users/${userUid}/videos`);
 
+    // Unique identifier shared by members of this group recording
+const groupRecordingId =
+    meta.isGroup && meta.participants?.length > 1
+        ? doc(colRef).id
+        : null;
+
     const createDoc = async (participantName) => {
         const newDocRef = doc(colRef);
-        await setDoc(newDocRef, {
-            ...meta,
-            participant: participantName,
-            id: newDocRef.id,
-            storagePath: "local", 
-            downloadURL: null,    
+       await setDoc(newDocRef, {
+    ...meta,
+    participant: participantName,
+    id: newDocRef.id,
+    groupRecordingId: groupRecordingId,
+    storagePath: "local",
+    downloadURL: null,   
             createdAt: serverTimestamp(),
             status: "ready"
         });
@@ -838,6 +847,7 @@ export async function duplicateVideo(originalId) {
             // 🛑 SAFETY FIX: Break the group connection
             groupName: null,       
             isGroup: false,
+            groupRecordingId: null,
             
             // ✅ Flags for the System
             isDuplicate: true,
@@ -1034,7 +1044,82 @@ export async function updateVideo(videoId, data) {
         throw e;
     }
 }
+// GROUP SCORECARD UPDATE
+export async function updateGroupScores(videoId, data) {
+    if (!UI.db || !UI.currentUser || !videoId) {
+        throw new Error("Database, user, or video ID missing.");
+    }
 
+    const path = `artifacts/${UI.getAppId()}/users/${UI.currentUser.uid}/videos`;
+    const colRef = collection(UI.db, path);
+    const docRef = doc(UI.db, path, videoId);
+
+    try {
+        const snapshot = await getDoc(docRef);
+
+        if (!snapshot.exists()) {
+            throw new Error("Scorecard not found.");
+        }
+
+        const video = snapshot.data();
+
+        if (!video.isGroup || !video.groupRecordingId) {
+            throw new Error("No valid group recording connection.");
+        }
+
+        const groupQuery = query(
+            colRef,
+            where("groupRecordingId", "==", video.groupRecordingId)
+        );
+
+        const groupSnapshot = await getDocs(groupQuery);
+
+        const members = groupSnapshot.docs.filter(d =>
+            d.data().isGroup === true &&
+            d.data().rubricId === video.rubricId
+        );
+
+        if (members.length < 2) {
+            throw new Error("Not enough matching group members.");
+        }
+
+        const scoreUpdates = {};
+
+        const allowedFields = [
+            "finalScores",
+            "totalScore",
+            "hasScore",
+            "lastScore",
+            "lastScoredAt"
+        ];
+
+        allowedFields.forEach(field => {
+            if (data[field] !== undefined) {
+                scoreUpdates[field] = data[field];
+            }
+        });
+
+        if (!Object.keys(scoreUpdates).length) {
+            throw new Error("No scores to update.");
+        }
+
+        const batch = writeBatch(UI.db);
+
+        members.forEach(member => {
+            batch.update(member.ref, scoreUpdates);
+        });
+
+        await batch.commit();
+        await loadLibrary();
+
+        return members.length;
+
+    } catch (e) {
+        console.error("Group score update failed:", e);
+        UI.toast("Failed to update group scores.", "error");
+        throw e;
+    }
+}
 // ✅ PHASE C: ADD MARKER DURING PLAYBACK
 export async function addPlaybackMarker(videoId, marker) {
     if (!videoId || !marker) return;

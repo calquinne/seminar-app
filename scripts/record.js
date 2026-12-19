@@ -3,15 +3,17 @@
 /* ========================================================================== */
 
 import * as UI from "./ui.js";
-import { uploadFile, saveRecording, saveLocalData, loadLibrary, updateVideo, addPlaybackMarker } from "./firestore.js";
+import { uploadFile, saveRecording, saveLocalData, loadLibrary, updateVideo, updateGroupScores, addPlaybackMarker } from "./firestore.js";
 import {
-  doc,
-  addDoc,
-  updateDoc,
-  serverTimestamp,
-  setDoc,       // ✅ ADDED THIS
-  collection    // ✅ ADDED THIS
+    doc,
+    addDoc,
+    getDoc,
+    updateDoc,
+    serverTimestamp,
+    setDoc,
+    collection
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
 import * as Rubrics from "./rubrics.js"; 
 
 // ✅ LOCAL STATE
@@ -51,7 +53,81 @@ let pendingNewClassId = null;
 export function setCurrentLibraryVideoId(id) {
   currentLibraryVideoId = id;
 }
+function chooseGroupScoringScope(video) {
+    return new Promise(resolve => {
+        const dialog = document.createElement("dialog");
 
+        dialog.className =
+            "bg-gray-900 text-white border border-white/20 rounded-xl p-6 w-[90%] max-w-md backdrop:bg-black/70";
+
+        dialog.innerHTML = `
+            <h2 class="text-xl font-bold mb-2">Apply Scores To</h2>
+
+            <p id="group-scoring-context"
+               class="text-sm text-gray-400 mb-5"></p>
+
+            <label class="flex items-start gap-3 p-3 mb-3 border border-white/10 rounded-lg cursor-pointer">
+                <input type="radio" name="scoring-scope"
+                       value="individual" checked>
+                <div>
+                    <div class="font-bold">This Participant Only</div>
+                    <div class="text-xs text-gray-400">
+                        Update only this student's scorecard.
+                    </div>
+                </div>
+            </label>
+
+            <label class="flex items-start gap-3 p-3 mb-5 border border-white/10 rounded-lg cursor-pointer">
+                <input type="radio" name="scoring-scope"
+                       value="group">
+                <div>
+                    <div class="font-bold">Entire Group</div>
+                    <div class="text-xs text-gray-400">
+                        Replace scores for matching group members.
+                        Individual notes will be preserved.
+                    </div>
+                </div>
+            </label>
+
+            <div class="flex justify-end gap-3">
+                <button type="button" data-action="cancel"
+                        class="px-4 py-2 bg-gray-700 rounded-lg">
+                    Cancel
+                </button>
+
+                <button type="button" data-action="save"
+                        class="px-4 py-2 bg-green-700 hover:bg-green-600 rounded-lg font-bold">
+                    Continue
+                </button>
+            </div>
+        `;
+
+        dialog.querySelector("#group-scoring-context").textContent =
+            `${video.participant || "Participant"} — ${video.groupName || "Group Recording"}`;
+
+        let result = null;
+
+        dialog.querySelector('[data-action="cancel"]').onclick = () => {
+            dialog.close();
+        };
+
+        dialog.querySelector('[data-action="save"]').onclick = () => {
+            result = dialog.querySelector(
+                'input[name="scoring-scope"]:checked'
+            ).value;
+
+            dialog.close();
+        };
+
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            resolve(result);
+        }, { once: true });
+
+        document.body.appendChild(dialog);
+        dialog.showModal();
+    });
+}
 // Global Listener for "Save Score" in Library
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("#playback-save-btn, #scoring-save-btn, #rubric-editor-save");
@@ -71,11 +147,23 @@ document.addEventListener("click", async (e) => {
           finalScores[rowId] = score;
           totalScore += score;
       });
-
+if (Object.keys(finalScores).length === 0) {
+    UI.toast("Please select at least one score before saving.", "error");
+    return;
+}
       const rowNotes = {};
-      document.querySelectorAll('[data-note-row-id]').forEach(el => {
-          if (el.value.trim()) rowNotes[el.dataset.noteRowId] = el.value.trim();
-      });
+
+const notesContainer = document.getElementById(
+    btn.id === "playback-save-btn"
+        ? "playback-scoring-rows"
+        : "rubric-only-scoring-rows"
+);
+
+notesContainer?.querySelectorAll("[data-note-row-id]").forEach(el => {
+    if (el.value.trim()) {
+        rowNotes[el.dataset.noteRowId] = el.value.trim();
+    }
+});
 
       const rubric = Rubrics.getActiveRubric();
       const originalText = btn.innerHTML;
@@ -86,17 +174,60 @@ document.addEventListener("click", async (e) => {
 
       try {
 
-          // ✅ USE SMART SYNC (Fixes Group Grading)
-          await updateVideo(currentLibraryVideoId, {
-              finalScores, 
-              rowNotes, 
-              totalScore, 
-              hasScore: true, 
-              lastScore: totalScore,
-              rubricId: rubric?.id || null, 
-              rubricTitle: rubric?.title || null,
-              lastScoredAt: serverTimestamp()
-       });
+          const videoId = currentLibraryVideoId;
+
+const videoRef = doc(
+    UI.db,
+    `artifacts/${UI.getAppId()}/users/${UI.currentUser.uid}/videos`,
+    videoId
+);
+
+const videoSnapshot = await getDoc(videoRef);
+
+if (!videoSnapshot.exists()) {
+    throw new Error("Scorecard not found.");
+}
+
+const video = videoSnapshot.data();
+
+if (!rubric?.id || rubric.id !== video.rubricId) {
+    UI.toast("The active rubric does not match this scorecard.", "error");
+    return;
+}
+
+const scoreData = {
+    finalScores,
+    rowNotes,
+    totalScore,
+    hasScore: true,
+    lastScore: totalScore,
+    rubricId: rubric.id,
+    rubricTitle: rubric.title || "",
+    lastScoredAt: serverTimestamp()
+};
+
+let scoringScope = "individual";
+
+if (video.isGroup === true && video.groupRecordingId) {
+    scoringScope = await chooseGroupScoringScope(video);
+
+    if (!scoringScope) return;
+}
+
+if (scoringScope === "group") {
+    const confirmed = window.confirm(
+        "Apply these scores to the entire group?\n\n" +
+        "Existing scores for matching group members will be replaced.\n\n" +
+        "Individual notes will be preserved."
+    );
+
+    if (!confirmed) return;
+
+    await updateGroupScores(videoId, scoreData);
+
+} else {
+    await updateVideo(videoId, scoreData);
+}
 
        const rubricModal = document.getElementById("rubric-editor-screen");
 if (rubricModal?.open) rubricModal.close();
@@ -217,7 +348,7 @@ export function renderLiveScoringFromRubric(input = {}, context = "live", option
   const prefix = context;
   const rowsContainer = options.container || UI.$(`#${prefix}-scoring-rows`);
   const titleEl = !options.container ? (UI.$(`#${prefix}-rubric-title`) || UI.$(`#${prefix}-scoring-rubric-title`)) : null;
-  const totalEl = !options.container ? UI.$(`#${prefix}-score-total`) : null;
+  const totalEl = (!options.container || context === "rubric-only") ? UI.$(`#${prefix}-score-total`) : null;
 
   if (!rowsContainer) return;
 
@@ -1199,12 +1330,51 @@ export async function handleAddNewParticipant() {
   // Update local cache
   UI.classData[classId].participants = current;
 
-  // Refresh dropdown cleanly
-  handleMetadataClassChange({ target: { value: classId } });
+ // Determine assessment type
+const isGroupMode =
+    UI.$("#metadata-recording-type").value === "group";
 
-  // Auto-select newly added participant
-  const select = UI.$("#metadata-student-select");
-  select.value = newName;
+// Preserve existing group selections
+const selectedParticipants = new Set(
+    Array.from(
+        document.querySelectorAll(
+            "#group-participant-list .group-student-checkbox:checked"
+        )
+    ).map(cb => cb.value)
+);
+
+// Refresh participant dropdown
+handleMetadataClassChange({ target: { value: classId } });
+
+if (isGroupMode) {
+    // Rebuild group checklist
+    window.populateGroupChecklist?.();
+
+    // Include newly added participant
+    selectedParticipants.add(newName);
+
+    // Restore selections
+    const checkboxes = document.querySelectorAll(
+        "#group-participant-list .group-student-checkbox"
+    );
+
+    checkboxes.forEach(cb => {
+        cb.checked = selectedParticipants.has(cb.value);
+    });
+
+    // Update Select All checkbox
+    const selectAll = UI.$("#group-select-all");
+
+    if (selectAll) {
+        selectAll.checked =
+            checkboxes.length > 0 &&
+            Array.from(checkboxes).every(cb => cb.checked);
+    }
+} else {
+    // Preserve existing individual behavior
+    const select = UI.$("#metadata-student-select");
+    select.value = newName;
+}
 
   // Reset add UI
   input.value = "";
@@ -1289,11 +1459,7 @@ export async function handleMetadataSubmit(e) {
     document
       .querySelectorAll(".group-student-checkbox:checked")
       .forEach(cb => participants.push(cb.value));
-
-    // Fallback if checkboxes are not used
-    if (participants.length === 0 && UI.$("#metadata-student-select").value) {
-      participants.push(UI.$("#metadata-student-select").value);
-    }
+   
   } else {
     if (UI.$("#metadata-student-select").value) {
       participants.push(UI.$("#metadata-student-select").value);
@@ -1301,9 +1467,13 @@ export async function handleMetadataSubmit(e) {
   }
 
   // ✅ HARD DEDUPLICATION & CLEANUP
-  participants = [
-    ...new Set(participants.map(p => p?.trim()).filter(Boolean))
-  ];
+participants = [
+    ...new Set(
+        participants
+            .map(p => p?.trim())
+            .filter(p => p && p.toLowerCase() !== "__add__")
+    )
+];
 
   /* ---------------------------------------------------------------------- */
   /* 2. VALIDATION (WITH USER FEEDBACK)                                     */
@@ -1353,11 +1523,11 @@ if (selectedRubricId) {
   });
 
   const rowNotes = {};
-  document.querySelectorAll("[data-note-row-id]").forEach(el => {
+document.querySelectorAll("#live-scoring-rows [data-note-row-id]").forEach(el => {
     if (el.value.trim()) {
-      rowNotes[el.dataset.noteRowId] = el.value.trim();
+        rowNotes[el.dataset.noteRowId] = el.value.trim();
     }
-  });
+});
 
   const generalNotes = UI.$("#meta-notes").value.trim() || null;
 
