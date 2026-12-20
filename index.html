@@ -600,14 +600,16 @@ select option[disabled] {
           </div>
         </div>
 
-        <div class="md:col-span-4 space-y-4">
-          <div class="bg-gray-900 border border-white/10 rounded-2xl p-5 h-full">
-            <h3 class="font-semibold text-lg text-white mb-4">Saved Rubrics</h3>
-            <div id="saved-rubrics-list" class="space-y-3 overflow-y-auto max-h-[60vh] pr-1">
-              <p class="text-sm text-gray-500 italic">No rubrics yet.</p>
+        <div class="md:col-span-4 min-h-0">
+    <div class="bg-gray-900 border border-white/10 rounded-2xl p-5 h-full flex flex-col">
+        <h3 class="font-semibold text-lg text-white mb-4 shrink-0">Saved Rubrics</h3>
+        <div class="relative flex-1 min-h-0">
+            <div id="saved-rubrics-list" class="space-y-3 overflow-y-auto overflow-x-hidden pr-1 md:absolute md:inset-0">
+                <p class="text-sm text-gray-500 italic">No rubrics yet.</p>
             </div>
-          </div>
         </div>
+    </div>
+</div>
 
       </div>
     </div>

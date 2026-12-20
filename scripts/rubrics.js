@@ -385,10 +385,19 @@ export async function saveRubric() {
       parentRubricId: existingMeta?.parentRubricId || null
     };
 
-    if (editingRubricId) {
-      await setDoc(doc(colRef, editingRubricId), payload, { merge: true });
-      UI.toast(`Rubric updated (v${nextVersion}).`, "success");
-    } else {
+   if (editingRubricId) {
+    await setDoc(doc(colRef, editingRubricId), payload, { merge: true });
+
+    // Refresh the active rubric if it was just edited.
+    if (activeRubric?.id === editingRubricId) {
+        setActiveRubric(editingRubricId, {
+            ...activeRubric,
+            ...payload
+        });
+    }
+
+    UI.toast(`Rubric updated (v${nextVersion}).`, "success");
+} else {
       payload.createdAt = serverTimestamp();
       payload.usedCount = 0;
       payload.locked = false;
@@ -445,6 +454,45 @@ export async function loadSavedRubrics() {
     const q = query(colRef, orderBy("createdAt", "desc"));
     const snapshot = await getDocs(q);
 
+    // Protect rubrics used by existing assessments.
+const videosRef = collection(
+    UI.db,
+    `artifacts/${UI.getAppId()}/users/${UI.currentUser.uid}/videos`
+);
+
+const videosSnapshot = await getDocs(videosRef);
+const rubricUsage = new Map();
+
+videosSnapshot.forEach(videoDoc => {
+    const rubricId = videoDoc.data().rubricId;
+
+    if (rubricId) {
+        rubricUsage.set(
+            rubricId,
+            (rubricUsage.get(rubricId) || 0) + 1
+        );
+    }
+});
+
+const effectiveRubricData = new Map();
+
+for (const rubricDoc of snapshot.docs) {
+    const data = rubricDoc.data();
+    const usage = rubricUsage.get(rubricDoc.id) || 0;
+
+    if (usage > 0 && !isRubricLocked(data)) {
+        await setDoc(rubricDoc.ref, {
+            locked: true,
+            usedCount: usage
+        }, { merge: true });
+
+        data.locked = true;
+        data.usedCount = usage;
+    }
+
+    effectiveRubricData.set(rubricDoc.id, data);
+}
+
     if (snapshot.empty) {
       list.innerHTML = '<p class="text-sm text-gray-500 italic text-center py-4">No rubrics yet.</p>';
       return;
@@ -454,7 +502,7 @@ export async function loadSavedRubrics() {
     savedRubricsCache = [];
 
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data();
+      const data = effectiveRubricData.get(docSnap.id);
       savedRubricsCache.push({ id: docSnap.id, ...data });
 
       const isActive = activeRubric?.id === docSnap.id;
@@ -479,14 +527,26 @@ export async function loadSavedRubrics() {
       const verBadge = `<span class="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-gray-300">v${version}</span>`;
 
       el.innerHTML = `
-        <div class="flex justify-between items-center mb-2">
-          <div class="font-semibold text-white truncate max-w-[170px]" title="${escapeHtml(data.title || "Untitled")}">
-            ${escapeHtml(data.title || "Untitled")}
-            ${verBadge}
-            ${lockBadge}
-          </div>
-          <span class="text-xs text-gray-400">${data.rowCount || (data.rows?.length || 0)} rows</span>
-        </div>
+        <div class="mb-2">
+  <div class="group/title relative">
+  <div class="font-semibold text-white truncate">
+    ${escapeHtml(data.title || "Untitled")}
+  </div>
+
+  <div class="absolute top-full left-0 mt-1 hidden group-hover/title:block w-max max-w-full p-2 px-3 bg-gray-800 border border-white/10 text-white text-xs font-normal rounded-lg shadow-xl z-50 pointer-events-none whitespace-normal break-words">
+    ${escapeHtml(data.title || "Untitled")}
+  </div>
+</div>
+
+  <div class="flex flex-wrap items-center gap-1 mt-1">
+    ${verBadge}
+    ${lockBadge}
+
+    <span class="ml-auto text-xs text-gray-400 whitespace-nowrap">
+      ${data.rowCount || (data.rows?.length || 0)} rows
+    </span>
+  </div>
+</div>
 
         <div class="grid grid-cols-4 gap-1">
           <button class="select-rubric-btn py-1.5 text-xs rounded-lg transition-colors
@@ -506,9 +566,19 @@ export async function loadSavedRubrics() {
             </div>
           </button>
 
-          <button class="delete-rubric-btn py-1.5 text-xs rounded-lg bg-white/5 text-gray-400 hover:text-red-300 hover:bg-red-900/20 transition-colors">
-            Delete
-          </button>
+          <button class="group/del relative delete-rubric-btn py-1.5 text-xs rounded-lg transition-colors
+  ${locked
+    ? "bg-white/5 text-gray-600 cursor-not-allowed"
+    : "bg-white/5 text-gray-400 hover:text-red-300 hover:bg-red-900/20"}"
+  aria-disabled="${locked}">
+  Delete
+
+  ${locked ? `
+    <span class="absolute bottom-full right-0 mb-2 hidden group-hover/del:block w-48 p-2 bg-gray-800 border border-white/10 text-white text-xs font-normal rounded-lg shadow-xl z-50 pointer-events-none">
+      This rubric has been used in assessments and cannot be deleted.
+    </span>
+  ` : ""}
+</button>
         </div>
       `;
 
@@ -538,8 +608,19 @@ export async function loadSavedRubrics() {
       };
 
       // Delete
-      el.querySelector(".delete-rubric-btn").onclick = async () => {
-        const ok = await UI.showConfirm(
+      // Delete
+el.querySelector(".delete-rubric-btn").onclick = async () => {
+
+    // Protect rubrics already used in assessments
+    if (isRubricLocked(data)) {
+        UI.toast(
+            "This rubric has been used in assessments and cannot be deleted.",
+            "warn"
+        );
+        return;
+    }
+
+    const ok = await UI.showConfirm(
           "Delete this rubric? Existing scores on videos will remain, but this rubric definition will be removed.",
           "Delete Rubric?",
           "Delete"
@@ -568,7 +649,9 @@ function loadRubricIntoBuilder(id, data) {
   editingRubricId = id;
 
   const locked = isRubricLocked(data);
-  editingRubricLocked = locked;
+
+// Temporarily allow existing rows to load.
+editingRubricLocked = false;
 
   // Title
   UI.$("#rubric-builder-title").value = data.title || "";

@@ -11,7 +11,7 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { 
   getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs,
     updateDoc, deleteDoc, query, where, orderBy, serverTimestamp,
-    enableIndexedDbPersistence, arrayUnion, writeBatch 
+    enableIndexedDbPersistence, arrayUnion, writeBatch, increment
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { 
   getStorage, ref, uploadBytesResumable, getDownloadURL, deleteObject 
@@ -489,37 +489,60 @@ export async function flushOfflineQueue() {
 }
 
 export async function saveLocalData(meta) {
-    if (!UI.db || !UI.currentUser) return;
+    if (!UI.db || !UI.currentUser) {
+        throw new Error("Database or user missing.");
+    }
+
     const appId = UI.getAppId();
     const userUid = UI.currentUser.uid;
-    const colRef = collection(UI.db, `artifacts/${appId}/users/${userUid}/videos`);
+    const basePath = `artifacts/${appId}/users/${userUid}`;
+    const colRef = collection(UI.db, `${basePath}/videos`);
 
-    // Unique identifier shared by members of this group recording
-const groupRecordingId =
-    meta.isGroup && meta.participants?.length > 1
-        ? doc(colRef).id
-        : null;
+    const batch = writeBatch(UI.db);
 
-    const createDoc = async (participantName) => {
+    // Unique identifier shared by group members
+    const groupRecordingId =
+        meta.isGroup && meta.participants?.length > 1
+            ? doc(colRef).id
+            : null;
+
+    const participants =
+        meta.participants?.length > 0
+            ? meta.participants
+            : [meta.participant];
+
+    // Create individual assessment records
+    participants.forEach(participantName => {
         const newDocRef = doc(colRef);
-       await setDoc(newDocRef, {
-    ...meta,
-    participant: participantName,
-    id: newDocRef.id,
-    groupRecordingId: groupRecordingId,
-    storagePath: "local",
-    downloadURL: null,   
+
+        batch.set(newDocRef, {
+            ...meta,
+            participant: participantName,
+            id: newDocRef.id,
+            groupRecordingId: groupRecordingId,
+            storagePath: "local",
+            downloadURL: null,
             createdAt: serverTimestamp(),
             status: "ready"
         });
-    };
+    });
 
-    if (meta.participants && meta.participants.length > 0) {
-        const promises = meta.participants.map(student => createDoc(student));
-        await Promise.all(promises);
-    } else {
-        await createDoc(meta.participant);
+    // Lock the rubric and track assessment usage
+    if (meta.rubricId) {
+        const rubricRef = doc(
+            UI.db,
+            `${basePath}/rubrics`,
+            meta.rubricId
+        );
+
+        batch.update(rubricRef, {
+            locked: true,
+            usedCount: increment(participants.length)
+        });
     }
+
+    // Save all changes together
+    await batch.commit();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1105,9 +1128,16 @@ export async function updateGroupScores(videoId, data) {
 
         const batch = writeBatch(UI.db);
 
-        members.forEach(member => {
-            batch.update(member.ref, scoreUpdates);
-        });
+       members.forEach(member => {
+    const memberUpdates = { ...scoreUpdates };
+
+    // Save edited notes only for the selected student.
+    if (member.id === videoId && data.rowNotes !== undefined) {
+        memberUpdates.rowNotes = data.rowNotes;
+    }
+
+    batch.update(member.ref, memberUpdates);
+});
 
         await batch.commit();
         await loadLibrary();

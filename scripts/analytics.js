@@ -1601,36 +1601,88 @@ window.generateScorecardPDF = async function(videoId) {
     ? ((video.totalScore / maxScore) * 100).toFixed(1)
     : "0.0";
 
-    // --- LEFT COLUMN (Academic Data) ---
-    doc.setFont(undefined, 'bold'); doc.text("Participant:", 14, 35);
-    doc.setFont(undefined, 'normal'); doc.text(video.participant || "Unknown", 45, 35);
-    
-    doc.setFont(undefined, 'bold'); doc.text("Class:", 14, 42);
-    doc.setFont(undefined, 'normal'); doc.text(video.classEventTitle || "N/A", 45, 42);
+       // --- DYNAMIC PDF HEADER ---
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const margin = 14;
+    const contentWidth = pageWidth - (margin * 2);
 
-    doc.setFont(undefined, 'bold'); doc.text("Rubric:", 14, 49);
-    doc.setFont(undefined, 'normal'); doc.text(rubric.title || "Untitled Rubric", 45, 49);
+    const leftX = margin;
+    const rightX = 115;
+    const labelWidth = 32;
 
-    doc.setFont(undefined, 'bold'); doc.text("Score:", 14, 56);
-    doc.setFont(undefined, 'normal'); doc.text(`${video.totalScore} / ${maxScore} (${pct}%)`, 45, 56);
+    // Draw a label and wrapped value.
+    function drawHeaderField(label, value, x, y, width) {
+        doc.setFontSize(10);
 
-    // --- RIGHT COLUMN (Administrative Data) ---
-    // 🛡️ Smart Truncation: Prevents long names from rolling off the page!
-    let rawOrg = video.organization || window.USER_PROFILE?.organization || "N/A";
-    let safeOrg = rawOrg.length > 25 ? rawOrg.substring(0, 23) + "..." : rawOrg;
+        doc.setFont(undefined, "bold");
+        doc.text(label, x, y);
 
-    let rawInstructor = video.instructor || window.USER_PROFILE?.instructorName || "N/A";
-    let safeInstructor = rawInstructor.length > 25 ? rawInstructor.substring(0, 23) + "..." : rawInstructor;
+        doc.setFont(undefined, "normal");
 
-    // Shifted X coordinates left to give more breathing room
-    doc.setFont(undefined, 'bold'); doc.text("Date:", 125, 35);
-    doc.setFont(undefined, 'normal'); doc.text(new Date(video.recordedAt).toLocaleDateString(), 152, 35);
+        const lines = doc.splitTextToSize(
+            String(value ?? "N/A"),
+            width - labelWidth
+        );
 
-    doc.setFont(undefined, 'bold'); doc.text("Organization:", 125, 42);
-    doc.setFont(undefined, 'normal'); doc.text(safeOrg, 152, 42);
+        doc.text(lines, x + labelWidth, y);
 
-    doc.setFont(undefined, 'bold'); doc.text("Instructor:", 125, 49);
-    doc.setFont(undefined, 'normal'); doc.text(safeInstructor, 152, 49);
+        return y + Math.max(7, lines.length * 4.5 + 3);
+    }
+
+    let leftY = 35;
+    let rightY = 35;
+
+    // Left column
+    leftY = drawHeaderField(
+        "Participant:",
+        video.participant || "Unknown",
+        leftX, leftY, 95
+    );
+
+    leftY = drawHeaderField(
+        "Class:",
+        video.classEventTitle || "N/A",
+        leftX, leftY, 95
+    );
+
+    // Right column
+    rightY = drawHeaderField(
+        "Date:",
+        new Date(video.recordedAt).toLocaleDateString(),
+        rightX, rightY, pageWidth - margin - rightX
+    );
+
+    rightY = drawHeaderField(
+        "Organization:",
+        video.organization ||
+        window.USER_PROFILE?.organizationName ||
+        window.USER_PROFILE?.organization || "N/A",
+        rightX, rightY, pageWidth - margin - rightX
+    );
+
+    rightY = drawHeaderField(
+        "Instructor:",
+        video.instructor ||
+        window.USER_PROFILE?.instructorName || "N/A",
+        rightX, rightY, pageWidth - margin - rightX
+    );
+
+    // Full-width rubric title prevents column overlap.
+    let headerY = Math.max(leftY, rightY) + 3;
+
+    headerY = drawHeaderField(
+        "Rubric:",
+        rubric.title || "Untitled Rubric",
+        margin, headerY, contentWidth
+    );
+
+    headerY = drawHeaderField(
+        "Score:",
+        `${video.totalScore} / ${maxScore} (${pct}%)`,
+        margin, headerY, contentWidth
+    );
+
+    const tableStartY = headerY + 3;
 
     const tableBody = rubric.rows.map(row => {
         const scoreVal = getNormalizedScore(video, row);
@@ -1678,7 +1730,7 @@ if (rowNote && String(rowNote).trim()) {
     });
 
     doc.autoTable({
-        startY: 58, 
+        startY: tableStartY, 
         head: [['Criterion', 'Description', 'Performance', 'Score']],
         body: tableBody,
         theme: 'grid',

@@ -165,6 +165,13 @@ notesContainer?.querySelectorAll("[data-note-row-id]").forEach(el => {
     }
 });
 
+console.log("NOTE SAVE TEST:", {
+    button: btn.id,
+    container: notesContainer?.id,
+    noteFields: notesContainer?.querySelectorAll("[data-note-row-id]").length,
+    rowNotes: rowNotes
+});
+
       const rubric = Rubrics.getActiveRubric();
       const originalText = btn.innerHTML;
       
