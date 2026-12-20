@@ -22,7 +22,8 @@
   "storage.rules",
   "cors.json",
   "README.md",
-  "LICENSE"
+"LICENSE",
+"functions/**"
 ],
     "rewrites": [
       {
